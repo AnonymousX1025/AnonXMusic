@@ -1,4 +1,5 @@
 aiohttp~=3.14.5
+khatt~=0.19
 kuricrypt~=0.1.2
 kurigram==2.2.25
 ntgcalls~=3.0.7
