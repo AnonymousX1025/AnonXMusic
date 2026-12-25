@@ -3,8 +3,6 @@
 # This file is part of AnonXMusic
 
 
-import asyncio
-
 from ntgcalls import (ConnectionNotFound, TelegramServerError,
                       RTMPStreamingUnsupported, ConnectionError,
                       TransportParseException)
@@ -22,7 +20,7 @@ from anony.helpers import Media, Track, buttons
 class TgCall(PyTgCalls):
     def __init__(self):
         self.clients = []
-        self.play_locks = {}
+        self.switching = set()
 
     async def pause(self, chat_id: int) -> bool:
         client = await db.get_assistant(chat_id)
@@ -43,6 +41,7 @@ class TgCall(PyTgCalls):
     async def stop(self, chat_id: int) -> None:
         client = await db.get_assistant(chat_id)
         queue.clear(chat_id)
+        self.switching.discard(chat_id)
         await db.remove_call(chat_id)
         await db.set_loop(chat_id, 0)
 
@@ -69,7 +68,8 @@ class TgCall(PyTgCalls):
 
         if not media.file_path:
             await message.edit_text(_lang["error_no_file"].format(config.SUPPORT_CHAT))
-            return await self._play_next(chat_id)
+            media.message_id = 0
+            return await self.play_next(chat_id, force=True)
 
         stream = types.MediaStream(
             media_path=media.file_path,
@@ -89,6 +89,7 @@ class TgCall(PyTgCalls):
                 stream=stream,
                 config=types.GroupCallConfig(auto_start=False),
             )
+            self.switching.discard(chat_id)
             if not seek_time:
                 media.time = 1
                 await db.add_call(chat_id)
@@ -127,13 +128,15 @@ class TgCall(PyTgCalls):
                     media.message_id = sent.id
         except FileNotFoundError:
             await message.edit_text(_lang["error_no_file"].format(config.SUPPORT_CHAT))
-            await self._play_next(chat_id)
+            media.message_id = 0
+            await self.play_next(chat_id, force=True)
         except exceptions.NoActiveGroupCall:
             await self.stop(chat_id)
             await message.edit_text(_lang["error_no_call"])
         except exceptions.NoAudioSourceFound:
             await message.edit_text(_lang["error_no_audio"])
-            await self._play_next(chat_id)
+            media.message_id = 0
+            await self.play_next(chat_id, force=True)
         except (ConnectionError, ConnectionNotFound, TelegramServerError,
                 TransportParseException, TimeoutError):
             await self.stop(chat_id)
@@ -154,45 +157,50 @@ class TgCall(PyTgCalls):
         await self.play_media(chat_id, msg, media)
 
 
-    async def play_next(self, chat_id: int) -> None:
-        if chat_id not in self.play_locks:
-            self.play_locks[chat_id] = asyncio.Lock()
-        async with self.play_locks[chat_id]:
-            await self._play_next(chat_id)
+    async def play_next(self, chat_id: int, force: bool = False) -> None:
+        if not force:
+            if chat_id in self.switching:
+                return
+            self.switching.add(chat_id)
 
-    async def _play_next(self, chat_id: int) -> None:
-        if loop := await db.get_loop(chat_id):
-            await db.set_loop(chat_id, loop - 1)
-            return await self.replay(chat_id)
-
-        current = queue.get_current(chat_id)
-        media = queue.get_next(chat_id)
         try:
-            if current and current.message_id:
-                await app.delete_messages(
-                    chat_id=chat_id,
-                    message_ids=current.message_id,
-                    revoke=True,
-                )
-                current.message_id = 0
-        except Exception:
-            pass
+            if loop := await db.get_loop(chat_id):
+                await db.set_loop(chat_id, loop - 1)
+                return await self.replay(chat_id)
 
-        if not media:
-            return await self.stop(chat_id)
+            current = queue.get_current(chat_id)
+            media = queue.get_next(chat_id)
+            try:
+                items = [i for i in (current, media) if i and i.message_id]
+                if items:
+                    await app.delete_messages(
+                        chat_id=chat_id,
+                        message_ids=[i.message_id for i in items],
+                        revoke=True,
+                    )
+                    for i in items:
+                        i.message_id = 0
+            except Exception:
+                pass
 
-        _lang = await lang.get_lang(chat_id)
-        msg = await app.send_message(chat_id=chat_id, text=_lang["play_next"])
-        if not media.file_path:
-            media.file_path = await yt.download(media.id, video=media.video)
+            if not media:
+                return await self.stop(chat_id)
+
+            _lang = await lang.get_lang(chat_id)
+            msg = await app.send_message(chat_id=chat_id, text=_lang["play_next"])
             if not media.file_path:
-                await self._play_next(chat_id)
-                return await msg.edit_text(
-                    _lang["error_no_file"].format(config.SUPPORT_CHAT)
-                )
+                media.file_path = await yt.download(media.id, video=media.video)
+                if not media.file_path:
+                    await self.play_next(chat_id, force=True)
+                    return await msg.edit_text(
+                        _lang["error_no_file"].format(config.SUPPORT_CHAT)
+                    )
 
-        media.message_id = msg.id
-        await self.play_media(chat_id, msg, media)
+            media.message_id = msg.id
+            await self.play_media(chat_id, msg, media)
+        finally:
+            if not force:
+                self.switching.discard(chat_id)
 
 
     async def ping(self) -> float:
