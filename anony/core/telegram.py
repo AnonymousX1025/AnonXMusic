@@ -48,11 +48,11 @@ class Telegram:
 
         media = msg.audio or msg.voice or msg.video or msg.document
         file_id = getattr(media, "file_unique_id", None)
-        file_ext = getattr(media, "file_name", "").split(".")[-1]
-        file_size = getattr(media, "file_size", 0)
+        file_ext = (getattr(media, "file_name", None) or "").split(".")[-1]
+        file_size = getattr(media, "file_size", 0) or 0
         file_title = getattr(media, "title", "Telegram File") or "Telegram File"
-        duration = getattr(media, "duration", 0)
-        video = bool(getattr(media, "mime_type", "").startswith("video/"))
+        duration = getattr(media, "duration", 0) or 0
+        video = bool((getattr(media, "mime_type", None) or "").startswith("video/"))
 
         if duration > config.DURATION_LIMIT:
             await sent.edit_text(sent.lang["play_duration_limit"].format(config.DURATION_LIMIT // 60))
