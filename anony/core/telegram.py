@@ -9,7 +9,7 @@ import time
 
 from pyrogram import types
 
-from anony import config
+from anony import config, logger
 from anony.helpers import Media, buttons, utils
 
 
@@ -109,7 +109,11 @@ class Telegram:
                     msg.download(file_name=file_path, progress=progress)
                 )
                 self.active_tasks[msg_id] = task
-                result = await task
+                try:
+                    result = await task
+                except Exception as ex:
+                    logger.warning("Telegram download failed: %s", ex)
+                    result = None
 
                 complete = bool(result) and os.path.exists(file_path)
                 if complete and file_size:
