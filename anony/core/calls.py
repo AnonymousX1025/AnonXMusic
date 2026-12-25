@@ -156,15 +156,16 @@ class TgCall(PyTgCalls):
             await db.set_loop(chat_id, loop - 1)
             return await self.replay(chat_id)
 
+        current = queue.get_current(chat_id)
         media = queue.get_next(chat_id)
         try:
-            if media.message_id:
+            if current and current.message_id:
                 await app.delete_messages(
                     chat_id=chat_id,
-                    message_ids=media.message_id,
+                    message_ids=current.message_id,
                     revoke=True,
                 )
-                media.message_id = 0
+                current.message_id = 0
         except Exception:
             pass
 
